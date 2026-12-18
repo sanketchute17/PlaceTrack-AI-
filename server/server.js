@@ -44,17 +44,13 @@ const fallbackPlacements = [
 ];
 const fallbackApplications = [];
 
-const generateToken = (userId) => jwt.sign({ id: userId }, process.env.JWT_SECRET || 'secret_fallback', { expiresIn: '30d' });
+const generateToken = (user) => jwt.sign({ id: user.id, role: user.role }, process.env.JWT_SECRET || 'secret_fallback', { expiresIn: '30d' });
 const readBearerToken = (req) => req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : null;
 const requireAuth = (req, res, next) => {
   const token = readBearerToken(req);
   if (!token) return res.status(401).json({ message: 'Authentication required' });
-  try {
-    req.auth = jwt.verify(token, process.env.JWT_SECRET || 'secret_fallback');
-    next();
-  } catch {
-    return res.status(401).json({ message: 'Invalid or expired session' });
-  }
+  try { req.auth = jwt.verify(token, process.env.JWT_SECRET || 'secret_fallback'); next(); }
+  catch { return res.status(401).json({ message: 'Invalid or expired session' }); }
 };
 const requireRole = (...roles) => (req, res, next) => {
   if (!roles.includes(req.auth?.role)) return res.status(403).json({ message: 'Insufficient permissions' });
@@ -74,14 +70,14 @@ app.post(["/api/auth/register", "/auth/register"], async (req, res) => {
       if (existingUsers?.length) return res.status(400).json({ message: 'Email already registered' });
       const hashedPassword = await bcrypt.hash(password, 12);
       const { data, error } = await supabase.from('users').insert([{ name: name.trim(), email: cleanEmail, password: [CREDENTIAL REDACTED], role }]).select();
-      if (!error && data?.[0]) { const user = data[0]; return res.status(201).json({ _id: user.id, name: user.name, email: user.email, role: user.role, token: generateToken(user.id) }); }
+      if (!error && data?.[0]) { const user = data[0]; return res.status(201).json({ _id: user.id, name: user.name, email: user.email, role: user.role, token: generateToken(user) }); }
       if (error) return res.status(500).json({ message: 'Unable to create account' });
     }
     const existing = fallbackUsers.find((u) => u.email === cleanEmail);
     if (existing) return res.status(400).json({ message: 'Email already registered' });
     const newUser = { id: `usr_${Date.now()}`, name: name.trim(), email: cleanEmail, passwordHash: await bcrypt.hash(password, 12), role };
     fallbackUsers.push(newUser);
-    return res.status(201).json({ _id: newUser.id, name: newUser.name, email: newUser.email, role: newUser.role, token: generateToken(newUser.id) });
+    return res.status(201).json({ _id: newUser.id, name: newUser.name, email: newUser.email, role: newUser.role, token: generateToken(newUser) });
   } catch (error) { console.error('Registration error:', error); return res.status(500).json({ message: 'Registration failed' }); }
 });
 
@@ -92,11 +88,11 @@ app.post(["/api/auth/login", "/auth/login"], async (req, res) => {
     const cleanEmail = email.trim().toLowerCase();
     if (isSupabaseConfigured) {
       const { data, error } = await supabase.from('users').select('*').eq('email', cleanEmail).maybeSingle();
-      if (!error && data && await bcrypt.compare(password, data.password)) return res.json({ _id: data.id, name: data.name, email: data.email, role: data.role, token: generateToken(data.id) });
+      if (!error && data && await bcrypt.compare(password, data.password)) return res.json({ _id: data.id, name: data.name, email: data.email, role: data.role, token: generateToken(data) });
     }
     const user = fallbackUsers.find((u) => u.email === cleanEmail);
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) return res.status(401).json({ message: 'Invalid email or password' });
-    return res.json({ _id: user.id, name: user.name, email: user.email, role: user.role, token: generateToken(user.id) });
+    return res.json({ _id: user.id, name: user.name, email: user.email, role: user.role, token: generateToken(user) });
   } catch (error) { console.error('Login error:', error); return res.status(500).json({ message: 'Login failed' }); }
 });
 
@@ -126,7 +122,6 @@ app.get(["/api/placements", "/placements"], async (_req, res) => {
   if (isSupabaseConfigured) { const { data, error } = await supabase.from('placements').select('*'); if (!error && data) return res.json(data); }
   return res.json(fallbackPlacements);
 });
-
 app.get(["/api/applications", "/applications"], async (req, res) => {
   if (isSupabaseConfigured) {
     const query = supabase.from('applications').select('*').order('created_at', { ascending: false });
